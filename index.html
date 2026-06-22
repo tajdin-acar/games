@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Croissant Panic</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: Arial, sans-serif;
+    }
+
+    body {
+      min-height: 100vh;
+      background: linear-gradient(135deg, #ffcf6e, #ff8f70, #8fd3ff);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .game-wrapper {
+      position: relative;
+      width: min(95vw, 520px);
+      height: min(90vh, 760px);
+      border-radius: 28px;
+      overflow: hidden;
+      box-shadow: 0 25px 80px rgba(0, 0, 0, 0.25);
+      background: #fff6dd;
+      border: 6px solid rgba(255, 255, 255, 0.7);
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: linear-gradient(#fff2c6, #ffd59e);
+    }
+
+    .hud {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 5;
+      color: #4a2b14;
+      font-weight: bold;
+      font-size: 16px;
+    }
+
+    .badge {
+      background: rgba(255, 255, 255, 0.72);
+      padding: 10px 14px;
+      border-radius: 999px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+      backdrop-filter: blur(6px);
+    }
+
+    .screen {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(255, 238, 174, 0.97), rgba(255, 161, 127, 0.96));
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 28px;
+      z-index: 10;
+      color: #3b240f;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    h1 {
+      font-size: 46px;
+      margin-bottom: 12px;
+      line-height: 1;
+    }
+
+    h2 {
+      font-size: 34px;
+      margin-bottom: 12px;
+    }
+
+    p {
+      font-size: 17px;
+      line-height: 1.5;
+      max-width: 390px;
+      margin-bottom: 18px;
+    }
+
+    button {
+      border: none;
+      background: #3b240f;
+      color: white;
+      padding: 15px 28px;
+      border-radius: 999px;
+      font-size: 18px;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    button:hover {
+      transform: translateY(-2px) scale(1.03);
+      box-shadow: 0 15px 28px rgba(0, 0, 0, 0.28);
+    }
+
+    .rules {
+      margin-top: 18px;
+      font-size: 14px;
+      opacity: 0.88;
+    }
+
+    .power-text {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(255, 255, 255, 0.75);
+      color: #3b240f;
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: bold;
+      z-index: 6;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="game-wrapper">
+    <canvas id="game"></canvas>
+
+    <div class="hud">
+      <div class="badge">Score : <span id="score">0</span></div>
+      <div class="badge">Record : <span id="best">0</span></div>
+    </div>
+
+    <div id="powerText" class="power-text hidden"></div>
+
+    <div id="startScreen" class="screen">
+      <h1>🥐 Croissant Panic</h1>
+      <p>
+        Aide le petit croissant à récupérer les étoiles sucrées,
+        les bonus magiques et à éviter les cafés brûlants.
+      </p>
+      <button id="startBtn">Jouer</button>
+      <div class="rules">
+        Déplacement : souris, tactile ou flèches du clavier.<br>
+        ⭐ = points | ☕ = danger | 🛡️ = invincible | ❄️ = ralenti | ✨ = double score
+      </div>
+    </div>
+
+    <div id="gameOverScreen" class="screen hidden">
+      <h2>Partie terminée ☕</h2>
+      <p id="finalScore">Score final : 0</p>
+      <button id="restartBtn">Rejouer</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const scoreEl = document.getElementById("score");
+    const bestEl = document.getElementById("best");
+    const startScreen = document.getElementById("startScreen");
+    const gameOverScreen = document.getElementById("gameOverScreen");
+    const finalScoreEl = document.getElementById("finalScore");
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+    const powerText = document.getElementById("powerText");
+
+    let width, height;
+    let gameRunning = false;
+    let score = 0;
+    let bestScore = Number(localStorage.getItem("croissantBestScore")) || 0;
+    let objects = [];
+    let particles = [];
+    let keys = {};
+    let lastTime = 0;
+    let spawnTimer = 0;
+    let difficultyTimer = 0;
+    let difficulty = 1;
+    let audioCtx = null;
+
+    bestEl.textContent = bestScore;
+
+    const player = {
+      x: 0,
+      y: 0,
+      radius: 28,
+      speed: 390,
+      shield: false,
+      slow: false,
+      doubleScore: false,
+      shieldTimer: 0,
+      slowTimer: 0,
+      doubleTimer: 0
+    };
+
+    function resizeCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * window.devicePixelRatio;
+      canvas.height = rect.height * window.devicePixelRatio;
+      ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+      width = rect.width;
+      height = rect.height;
+
+      if (!gameRunning) {
+        player.x = width / 2;
+        player.y = height - 80;
+      }
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function playSound(type) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        const oscillator = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        oscillator.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === "good") {
+          oscillator.frequency.value = 680;
+          gain.gain.value = 0.08;
+        } else if (type === "power") {
+          oscillator.frequency.value = 950;
+          gain.gain.value = 0.09;
+        } else {
+          oscillator.frequency.value = 170;
+          gain.gain.value = 0.11;
+        }
+
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.09);
+      } catch (e) {}
+    }
+
+    function startGame() {
+      score = 0;
+      objects = [];
+      particles = [];
+      difficulty = 1;
+      spawnTimer = 0;
+      difficultyTimer = 0;
+      lastTime = performance.now();
+
+      player.x = width / 2;
+      player.y = height - 80;
+      player.shield = false;
+      player.slow = false;
+      player.doubleScore = false;
+      player.shieldTimer = 0;
+      player.slowTimer = 0;
+      player.doubleTimer = 0;
+
+      scoreEl.textContent = score;
+      powerText.classList.add("hidden");
+      startScreen.classList.add("hidden");
+      gameOverScreen.classList.add("hidden");
+
+      gameRunning = true;
+      requestAnimationFrame(gameLoop);
+    }
+
+    function endGame() {
+      gameRunning = false;
+
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem("croissantBestScore", bestScore);
+        bestEl.textContent = bestScore;
+      }
+
+      finalScoreEl.textContent = "Score final : " + score;
+      gameOverScreen.classList.remove("hidden");
+      playSound("bad");
+    }
+
+    startBtn.addEventListener("click", startGame);
+    restartBtn.addEventListener("click", startGame);
+
+    window.addEventListener("keydown", (e) => {
+      keys[e.key] = true;
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys[e.key] = false;
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      player.x = e.clientX - rect.left;
+    });
+
+    canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      player.x = e.touches[0].clientX - rect.left;
+    }, { passive: false });
+
+    function createObject() {
+      const random = Math.random();
+      let type;
+
+      if (random < 0.62) type = "star";
+      else if (random < 0.82) type = "coffee";
+      else if (random < 0.89) type = "shield";
+      else if (random < 0.95) type = "slow";
+      else type = "double";
+
+      const baseSpeed = 130 + difficulty * 25;
+      const size = type === "coffee" ? 27 : 23;
+
+      objects.push({
+        x: Math.random() * (width - 70) + 35,
+        y: -40,
+        radius: size,
+        type,
+        speed: baseSpeed + Math.random() * 80,
+        rotation: Math.random() * Math.PI,
+        rotationSpeed: (Math.random() - 0.5) * 4
+      });
+    }
+
+    function createParticles(x, y, amount, text) {
+      for (let i = 0; i < amount; i++) {
+        particles.push({
+          x,
+          y,
+          vx: (Math.random() - 0.5) * 160,
+          vy: (Math.random() - 0.5) * 160,
+          life: 0.6,
+          maxLife: 0.6,
+          text
+        });
+      }
+    }
+
+    function updatePlayer(dt) {
+      if (keys["ArrowLeft"] || keys["q"] || keys["Q"]) {
+        player.x -= player.speed * dt;
+      }
+
+      if (keys["ArrowRight"] || keys["d"] || keys["D"]) {
+        player.x += player.speed * dt;
+      }
+
+      player.x = Math.max(player.radius, Math.min(width - player.radius, player.x));
+
+      if (player.shieldTimer > 0) {
+        player.shieldTimer -= dt;
+        if (player.shieldTimer <= 0) player.shield = false;
+      }
+
+      if (player.slowTimer > 0) {
+        player.slowTimer -= dt;
+        if (player.slowTimer <= 0) player.slow = false;
+      }
+
+      if (player.doubleTimer > 0) {
+        player.doubleTimer -= dt;
+        if (player.doubleTimer <= 0) player.doubleScore = false;
+      }
+
+      updatePowerText();
+    }
+
+    function updatePowerText() {
+      const active = [];
+
+      if (player.shield) active.push("🛡️ Invincible");
+      if (player.slow) active.push("❄️ Ralenti");
+      if (player.doubleScore) active.push("✨ Score x2");
+
+      if (active.length > 0) {
+        powerText.textContent = active.join("  |  ");
+        powerText.classList.remove("hidden");
+      } else {
+        powerText.classList.add("hidden");
+      }
+    }
+
+    function updateObjects(dt) {
+      const speedFactor = player.slow ? 0.48 : 1;
+
+      for (let i = objects.length - 1; i >= 0; i--) {
+        const obj = objects[i];
+
+        obj.y += obj.speed * speedFactor * dt;
+        obj.rotation += obj.rotationSpeed * dt;
+
+        const dx = obj.x - player.x;
+        const dy = obj.y - player.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+
+        if (distance < obj.radius + player.radius * 0.82) {
+          handleCollision(obj);
+          objects.splice(i, 1);
+          continue;
+        }
+
+        if (obj.y > height + 60) {
+          objects.splice(i, 1);
+        }
+      }
+    }
+
+    function handleCollision(obj) {
+      if (obj.type === "star") {
+        const points = player.doubleScore ? 20 : 10;
+        score += points;
+        scoreEl.textContent = score;
+        createParticles(obj.x, obj.y, 8, "+");
+        playSound("good");
+      }
+
+      if (obj.type === "coffee") {
+        if (player.shield) {
+          score += 5;
+          scoreEl.textContent = score;
+          createParticles(obj.x, obj.y, 12, "🛡️");
+          playSound("power");
+        } else {
+          createParticles(player.x, player.y, 20, "☕");
+          endGame();
+        }
+      }
+
+      if (obj.type === "shield") {
+        player.shield = true;
+        player.shieldTimer = 5;
+        score += 5;
+        scoreEl.textContent = score;
+        createParticles(obj.x, obj.y, 12, "🛡️");
+        playSound("power");
+      }
+
+      if (obj.type === "slow") {
+        player.slow = true;
+        player.slowTimer = 5;
+        score += 5;
+        scoreEl.textContent = score;
+        createParticles(obj.x, obj.y, 12, "❄️");
+        playSound("power");
+      }
+
+      if (obj.type === "double") {
+        player.doubleScore = true;
+        player.doubleTimer = 6;
+        score += 5;
+        scoreEl.textContent = score;
+        createParticles(obj.x, obj.y, 12, "✨");
+        playSound("power");
+      }
+    }
+
+    function updateParticles(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 80 * dt;
+        p.life -= dt;
+
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+        }
+      }
+    }
+
+    function drawBackground() {
+      ctx.clearRect(0, 0, width, height);
+
+      ctx.fillStyle = "#fff3c7";
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.fillStyle = "rgba(255, 180, 85, 0.22)";
+      for (let i = 0; i < 8; i++) {
+        ctx.beginPath();
+        ctx.arc((i * 90 + difficulty * 10) % width, 90 + i * 80, 55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.beginPath();
+      ctx.arc(width - 80, 80, 45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawPlayer() {
+      ctx.save();
+      ctx.translate(player.x, player.y);
+
+      if (player.shield) {
+        ctx.strokeStyle = "rgba(46, 130, 255, 0.8)";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 42 + Math.sin(performance.now() / 100) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "#c97925";
+      ctx.beginPath();
+      ctx.arc(0, 0, player.radius, 0.15 * Math.PI, 1.85 * Math.PI);
+      ctx.fill();
+
+      ctx.fillStyle = "#f6b14b";
+      ctx.beginPath();
+      ctx.arc(0, -4, player.radius * 0.72, 0.15 * Math.PI, 1.85 * Math.PI);
+      ctx.fill();
+
+      ctx.fillStyle = "#3b240f";
+      ctx.beginPath();
+      ctx.arc(-9, -6, 3, 0, Math.PI * 2);
+      ctx.arc(9, -6, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#3b240f";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 3, 9, 0, Math.PI);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.beginPath();
+      ctx.arc(-9, -15, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawObject(obj) {
+      ctx.save();
+      ctx.translate(obj.x, obj.y);
+      ctx.rotate(obj.rotation);
+
+      if (obj.type === "star") {
+        ctx.font = "34px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("⭐", 0, 0);
+      }
+
+      if (obj.type === "coffee") {
+        ctx.font = "36px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("☕", 0, 0);
+      }
+
+      if (obj.type === "shield") {
+        ctx.font = "34px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("🛡️", 0, 0);
+      }
+
+      if (obj.type === "slow") {
+        ctx.font = "34px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("❄️", 0, 0);
+      }
+
+      if (obj.type === "double") {
+        ctx.font = "34px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("✨", 0, 0);
+      }
+
+      ctx.restore();
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        const alpha = p.life / p.maxLife;
+        ctx.globalAlpha = alpha;
+        ctx.font = "20px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(p.text, p.x, p.y);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    function gameLoop(time) {
+      if (!gameRunning) return;
+
+      const dt = Math.min((time - lastTime) / 1000, 0.033);
+      lastTime = time;
+
+      difficultyTimer += dt;
+      if (difficultyTimer > 4) {
+        difficulty += 0.25;
+        difficultyTimer = 0;
+      }
+
+      spawnTimer -= dt;
+      const spawnDelay = Math.max(0.32, 0.9 - difficulty * 0.045);
+
+      if (spawnTimer <= 0) {
+        createObject();
+        spawnTimer = spawnDelay;
+      }
+
+      updatePlayer(dt);
+      updateObjects(dt);
+      updateParticles(dt);
+
+      drawBackground();
+
+      for (const obj of objects) {
+        drawObject(obj);
+      }
+
+      drawPlayer();
+      drawParticles();
+
+      requestAnimationFrame(gameLoop);
+    }
+  </script>
+</body>
+</html>
